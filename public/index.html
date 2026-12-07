@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Desafio R$ 30.000 em 12 meses</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, Arial, sans-serif; margin: 0; background: #f4f6fb; color: #1a1a2e; }
+  header { background: #1a73e8; color: #fff; padding: 20px 16px; text-align: center; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 6px 0 0; opacity: .9; font-size: 14px; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .stat b { display: block; font-size: 20px; }
+  .stat span { font-size: 13px; color: #666; }
+  .bar { height: 14px; background: #e0e0e0; border-radius: 99px; overflow: hidden; margin-top: 12px; }
+  .bar i { display: block; height: 100%; background: #34a853; width: 0%; transition: width .3s; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .controls input, .controls select { padding: 8px 10px; border: 1px solid #ccc; border-radius: 8px; font-size: 14px; }
+  button { padding: 9px 14px; border: 0; border-radius: 8px; background: #1a73e8; color: #fff; font-size: 14px; cursor: pointer; }
+  button.secondary { background: #e8eaed; color: #1a1a2e; }
+  button.danger { background: #d93025; }
+  button:disabled { opacity: .5; cursor: default; }
+  button.active { background: #1557b0; }
+  .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 6px; }
+  @media (max-width: 600px) { .grid { grid-template-columns: repeat(6, 1fr); } }
+  .cell { aspect-ratio: 1; border: 2px solid #cbd5e1; border-radius: 8px; background: #fff; font-weight: 700; font-size: 15px; cursor: pointer; padding: 0; color: #1a1a2e; }
+  .cell:hover { border-color: #1a73e8; }
+  .cell.done { background: #34a853; border-color: #34a853; color: #fff; }
+  .cell.hidden { display: none; }
+  #log li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+  #log input[type="date"] { padding: 4px; border: 1px solid #ccc; border-radius: 6px; }
+  .muted { color: #666; font-size: 13px; }
+  #status { font-size: 13px; color: #666; }
+</style>
+</head>
+<body>
+<header>
+  <h1>💰 Desafio: juntar R$ 30.000 em 12 meses</h1>
+  <p>Cada quadradinho é um depósito no valor do número. Toque para marcar como feito — fica salvo no servidor.</p>
+</header>
+<main>
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><b id="totalSaved">R$ 0,00</b><span>já guardado</span></div>
+      <div class="stat"><b id="remaining">R$ 31.375,00</b><span>falta guardar</span></div>
+      <div class="stat"><b id="count">0 / 250</b><span>depósitos feitos</span></div>
+      <div class="stat"><b id="monthly">R$ 2.614,58</b><span>média por mês (sozinho)</span></div>
+    </div>
+    <div class="bar"><i id="progressBar"></i></div>
+    <p class="muted">Sozinho: ~21 depósitos/mês &nbsp;•&nbsp; Em dupla: ~10 por pessoa/mês &nbsp;•&nbsp; A soma de 1 a 250 é R$ 31.375, um pouco acima dos R$ 30.000 do título.</p>
+    <p id="status">Carregando marcações…</p>
+  </div>
+
+  <div class="card">
+    <div class="controls">
+      <button id="modeSolo" class="active">Sozinho</button>
+      <button id="modeDuo" class="secondary">Em dupla</button>
+      <input id="search" type="number" min="1" max="250" placeholder="Buscar nº (ex: 150)">
+      <select id="filter">
+        <option value="all">Todos</option>
+        <option value="todo">Pendentes</option>
+        <option value="done">Feitos</option>
+      </select>
+      <button id="undoBtn" class="secondary" disabled>Desfazer último</button>
+      <button id="csvBtn" class="secondary">Baixar CSV</button>
+      <button id="clearBtn" class="danger">Limpar tudo</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="grid" id="grid"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">Registro</h2>
+    <ul id="log" style="list-style:none; padding:0; margin:0"></ul>
+    <p class="muted" id="logEmpty">Nenhum depósito marcado ainda. Toque num quadradinho para começar.</p>
+  </div>
+</main>
+<script>
+const TOTAL = 31375;
+let marks = {}; // { "1": "2026-12-07" }
+let lastMarked = null;
+let duo = false;
+const fmt = v => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const grid = document.getElementById('grid');
+
+for (let n = 1; n <= 250; n++) {
+  const b = document.createElement('button');
+  b.className = 'cell';
+  b.textContent = n;
+  b.dataset.n = n;
+  b.onclick = () => toggle(n);
+  grid.appendChild(b);
+}
+
+async function load() {
+  try {
+    const r = await fetch('/api/state');
+    const data = await r.json();
+    marks = data.marks || {};
+    document.getElementById('status').textContent = 'Marcações salvas no servidor — valem em qualquer aparelho.';
+  } catch {
+    document.getElementById('status').textContent = 'Não consegui falar com o servidor. Verifique se o Node está rodando.';
+  }
+  render();
+}
+
+async function toggle(n) {
+  const key = String(n);
+  if (marks[key]) {
+    await fetch('/api/mark/' + n, { method: 'DELETE' });
+    delete marks[key];
+  } else {
+    const date = new Date().toISOString().slice(0, 10);
+    await fetch('/api/mark', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ number: n, date }) });
+    marks[key] = date;
+    lastMarked = n;
+  }
+  render();
+}
+
+async function setDate(n, date) {
+  if (!date) return;
+  await fetch('/api/mark', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ number: n, date }) });
+  marks[String(n)] = date;
+  render();
+}
+
+function render() {
+  const done = Object.keys(marks).map(Number);
+  const saved = done.reduce((a, b) => a + b, 0);
+  document.getElementById('totalSaved').textContent = fmt(saved);
+  document.getElementById('remaining').textContent = fmt(TOTAL - saved);
+  document.getElementById('count').textContent = `${done.length} / 250`;
+  document.getElementById('monthly').textContent = fmt((TOTAL - saved) / 12 / (duo ? 2 : 1));
+  document.getElementById('progressBar').style.width = (saved / TOTAL * 100) + '%';
+  document.getElementById('undoBtn').disabled = !lastMarked || !marks[String(lastMarked)];
+
+  const q = document.getElementById('search').value;
+  const f = document.getElementById('filter').value;
+  document.querySelectorAll('.cell').forEach(c => {
+    const n = Number(c.dataset.n);
+    const isDone = !!marks[String(n)];
+    c.classList.toggle('done', isDone);
+    c.title = isDone ? `R$ ${n} — feito em ${marks[String(n)]}` : `R$ ${n} — pendente`;
+    c.classList.toggle('hidden', (q && n !== Number(q)) || (f === 'done' && !isDone) || (f === 'todo' && isDone));
+  });
+
+  const log = document.getElementById('log');
+  log.innerHTML = '';
+  done.sort((a, b) => b - a).forEach(n => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span><b>R$ ${n}</b> — depósito ${n}</span>`;
+    const wrap = document.createElement('span');
+    const input = document.createElement('input');
+    input.type = 'date'; input.value = marks[String(n)];
+    input.onchange = () => setDate(n, input.value);
+    const btn = document.createElement('button');
+    btn.textContent = 'Desmarcar'; btn.className = 'secondary'; btn.style.padding = '4px 8px';
+    btn.onclick = () => toggle(n);
+    wrap.appendChild(input); wrap.appendChild(btn);
+    li.appendChild(wrap);
+    log.appendChild(li);
+  });
+  document.getElementById('logEmpty').style.display = done.length ? 'none' : 'block';
+}
+
+document.getElementById('modeSolo').onclick = () => { duo = false; document.getElementById('modeSolo').className = 'active'; document.getElementById('modeDuo').className = 'secondary'; render(); };
+document.getElementById('modeDuo').onclick = () => { duo = true; document.getElementById('modeDuo').className = 'active'; document.getElementById('modeSolo').className = 'secondary'; render(); };
+document.getElementById('search').oninput = render;
+document.getElementById('filter').onchange = render;
+document.getElementById('undoBtn').onclick = async () => { if (lastMarked) await toggle(lastMarked); };
+document.getElementById('csvBtn').onclick = () => { window.location = '/api/export.csv'; };
+document.getElementById('clearBtn').onclick = async () => {
+  if (!confirm('Limpar todas as marcações?')) return;
+  await fetch('/api/reset', { method: 'POST' });
+  marks = {}; lastMarked = null; render();
+};
+load();
+</script>
+</body>
+</html>

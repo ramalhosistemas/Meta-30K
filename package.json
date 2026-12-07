@@ -1,0 +1,1 @@
+{"description":"Desafio de juntar R$ 30.000 em 12 meses — tabela 1 a 250 com marcações salvas no servidor","engines":{"node":">=18"},"license":"MIT","main":"server.js","name":"desafio-30-mil","scripts":{"start":"node server.js"},"version":"1.0.0"}
